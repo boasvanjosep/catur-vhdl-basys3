@@ -1,10 +1,9 @@
 -- top_core.vhd : inti desain Catur 800x600 @ 60 Hz dengan Mouse PS/2 + kontrol board Basys 3 adaptif.
---   SW0  (sw_menu)   : buka/tutup Menu Pengaturan 9 item (panah < > muncul pada baris aktif).
---   SW12 (sw_undo)   : Undo langkah (juga BTNL saat mouse tersambung).
---   SW13 (sw_remis)  : Tawaran Remis (juga BTNR saat mouse tersambung).
---   SW14 (sw_resign) : Menyerah (juga BTND saat mouse tersambung).
---   SW15 (sw_rst)    : Reset permainan cepat (juga tombol [MAIN LAGI] / BTNC saat Game Over).
---   Fault tolerance  : bila mouse_ready = '0', BTNU/D/L/R/C otomatis mengambil alih kursor & menu.
+--   Saat Mouse ON  : mouse kendalikan papan/menu/popup/replay; BTNL=Undo, BTNR=Remis, BTND=Menyerah,
+--                    BTNU=Jeda Jam (saat bermain); sakelar aktif HANYA SW0 (Menu 9 opsi) & SW15 (Reset);
+--                    SW12/13/14 nonaktif penuh (nol redundansi).
+--   Fault tolerance: saat Mouse OFF (dicabut / tidak tersambung), BTNU/D/L/R/C menjadi navigator &
+--                    verifikator papan/menu/popup/replay, dan SW12 (Undo), SW13 (Remis), SW14 (Menyerah) aktif.
 library IEEE;
 use IEEE.STD_LOGIC_1164.ALL;
 use IEEE.NUMERIC_STD.ALL;
@@ -106,7 +105,8 @@ architecture rtl of top_core is
     signal cpu_depth : std_logic_vector(2 downto 0);
     signal cpu_cond  : std_logic;
     signal play_ok, hb_ok, undo_ok, offer_ok : std_logic;
-    signal modal_busy, btn_shortcut, btn_cursor_ok : std_logic;
+    signal btn_en, pu_eff, pd_eff, pl_eff, pr_eff, pc_eff : std_logic;
+    signal modal_busy, menu_interact_ok, btn_shortcut : std_logic;
     signal undo_edge_eff, offer_edge_eff, resign_edge_eff : std_logic;
 
     -- ---- popup Game Over ----
@@ -186,6 +186,14 @@ begin
     d_r : entity work.debounce generic map (DEBOUNCE) port map (clk => clk, din => btnR, level => lr, pulse => pr);
     d_c : entity work.debounce generic map (DEBOUNCE) port map (clk => clk, din => btnC, level => lc, pulse => pc);
 
+    -- Gating tombol fault-tolerance murni (aktif hanya saat mouse_ready = '0')
+    btn_en <= not mouse_ready;
+    pu_eff <= pu and btn_en;
+    pd_eff <= pd and btn_en;
+    pl_eff <= pl and btn_en;
+    pr_eff <= pr and btn_en;
+    pc_eff <= pc and btn_en;
+
     -- Pengendali mouse PS/2 (tidak di-reset oleh game_rst)
     u_ps2 : entity work.ps2_mouse
         generic map (INIT_WAIT_CLKS => PS2_INIT_WAIT, INHIBIT_CLKS => PS2_INHIBIT)
@@ -201,7 +209,7 @@ begin
                             mouse_y >= GO_BTN_Y0 and mouse_y <= GO_BTN_Y1 else '0';
     go_chk_hit  <= '1' when click_l = '1' and mouse_x >= GO_CHK_X0 and mouse_x <= GO_CHK_X1 and
                             mouse_y >= GO_BTN_Y0 and mouse_y <= GO_BTN_Y1 else '0';
-    go_rst_trig <= '1' when go_active = '1' and popup_hide = '0' and (pc = '1' or go_rst_hit = '1') else '0';
+    go_rst_trig <= '1' when go_active = '1' and popup_hide = '0' and (pc_eff = '1' or go_rst_hit = '1') else '0';
     rst_req     <= sw_rst_edge or go_rst_trig;
 
     process (clk)
@@ -210,26 +218,27 @@ begin
             if rst = '1' or over_top = '0' then
                 popup_hide <= '0';
             elsif go_active = '1' then
-                if popup_hide = '0' and (go_chk_hit = '1' or click_r = '1' or pd = '1') then
+                if popup_hide = '0' and (go_chk_hit = '1' or click_r = '1' or pd_eff = '1') then
                     popup_hide <= '1';
-                elsif popup_hide = '1' and (pd = '1' or click_r = '1') then
+                elsif popup_hide = '1' and (pd_eff = '1' or click_r = '1') then
                     popup_hide <= '0';
                 end if;
             end if;
         end if;
     end process;
 
-    -- Pengendali menu pengaturan 9 item (panah < > saat diklik)
-    modal_busy   <= '1' when prompt /= "00" or promo_active = '1' else '0';
-    btn_shortcut <= '1' when mouse_ready = '1' and menu_open = '0' and replay_en = '0' and
-                             over_top = '0' and modal_busy = '0' else '0';
-    pause_toggle <= pu and btn_shortcut;
+    -- Pengendali menu pengaturan 9 item (panah < > saat diklik) & pintasan tombol saat bermain
+    modal_busy       <= '1' when prompt /= "00" or promo_active = '1' else '0';
+    menu_interact_ok <= menu_open and (not modal_busy);
+    btn_shortcut     <= '1' when mouse_ready = '1' and menu_open = '0' and replay_en = '0' and
+                                 over_top = '0' and modal_busy = '0' else '0';
+    pause_toggle     <= pu and btn_shortcut;
 
     u_menu : entity work.menu_ctrl
-        port map (clk => clk, menu_open => menu_open,
-                  nav_up => pu or scroll_up, nav_dn => pd or scroll_dn,
-                  act_next => pc or pr, act_prev => pl,
-                  m_click_l => click_l, m_x => mouse_x, m_y => mouse_y,
+        port map (clk => clk, menu_open => menu_interact_ok,
+                  nav_up => pu_eff or scroll_up, nav_dn => pd_eff or scroll_dn,
+                  act_next => pc_eff or pr_eff, act_prev => pl_eff,
+                  m_click_l => click_l and (not modal_busy), m_x => mouse_x, m_y => mouse_y,
                   pause_toggle => pause_toggle, rst_req => rst_req,
                   game_started => last_valid,
                   menu_idx => menu_idx, cpu_en => cpu_en, cpu_lvl => cpu_lvl,
@@ -313,14 +322,13 @@ begin
 
     -- ---- pengendalian aksi board & fault tolerance mouse ----
     play_ok  <= '1' when replay_en = '0' and not (cpu_en = '1' and over_top = '0' and (turn = '1' or cpu_own = '1')) else '0';
-    hb_ok    <= play_ok and not menu_open;
+    hb_ok    <= play_ok and ((not menu_open) or modal_busy);
     undo_ok  <= '1' when replay_en = '0' and not (cpu_en = '1' and cpu_own = '1') else '0';
     offer_ok <= '1' when replay_en = '0' and cpu_en = '0' else '0';
 
-    btn_cursor_ok   <= hb_ok and ((not mouse_ready) or modal_busy);
-    undo_edge_eff   <= (sw_undo_edge   or (pl and btn_shortcut)) and undo_ok;
-    offer_edge_eff  <= (sw_remis_edge  or (pr and btn_shortcut)) and offer_ok;
-    resign_edge_eff <= (sw_resign_edge or (pd and btn_shortcut)) and play_ok;
+    undo_edge_eff   <= ((sw_undo_edge   and btn_en) or (pl and btn_shortcut)) and undo_ok;
+    offer_edge_eff  <= ((sw_remis_edge  and btn_en) or (pr and btn_shortcut)) and offer_ok;
+    resign_edge_eff <= ((sw_resign_edge and btn_en) or (pd and btn_shortcut)) and play_ok;
 
     -- ---- jam catur ----
     u_clk : entity work.chess_clock
@@ -332,8 +340,8 @@ begin
 
     u_ctl : entity work.game_ctrl
         port map (clk => clk, rst => rst,
-                  b_up => pu and btn_cursor_ok, b_dn => pd and btn_cursor_ok,
-                  b_lf => pl and btn_cursor_ok, b_rt => pr and btn_cursor_ok, b_ct => pc and btn_cursor_ok,
+                  b_up => pu_eff and hb_ok, b_dn => pd_eff and hb_ok,
+                  b_lf => pl_eff and hb_ok, b_rt => pr_eff and hb_ok, b_ct => pc_eff and hb_ok,
                   m_move_sq => mouse_moved and mouse_inb and hb_ok and (not over_top),
                   m_sq => mouse_sq,
                   m_x => mouse_x, m_y => mouse_y, m_inb => mouse_inb,
@@ -365,11 +373,11 @@ begin
 
     u_rp : entity work.replay
         port map (clk => clk, rst => rst, active => replay_en, tick => tk,
-                  step_f => (pr or scroll_dn) and not menu_open,
-                  step_b => (pl or scroll_up) and not menu_open,
-                  to_start => (pd or click_r) and not menu_open,
-                  to_end => pu and not menu_open,
-                  toggle_auto => (pc or click_l) and not menu_open,
+                  step_f => (pr_eff or (scroll_dn and mouse_ready)) and not menu_open,
+                  step_b => (pl_eff or (scroll_up and mouse_ready)) and not menu_open,
+                  to_start => (pd_eff or (click_r and mouse_ready)) and not menu_open,
+                  to_end => (pu_eff or (click_m and mouse_ready)) and not menu_open,
+                  toggle_auto => (pc_eff or (click_l and mouse_ready)) and not menu_open,
                   count => h_count, raddr => r_addr, rdata => r_data,
                   rboard => r_board, rk => r_k, rl_valid => r_lv, rl_from => r_lf, rl_to => r_lt, auto_play => r_auto,
                   ev => rp_ev, ev_from => rp_from, ev_to => rp_to, ev_piece => rp_piece);
@@ -405,7 +413,7 @@ begin
     v_result       <= "00" when replay_en = '1' else result;
     v_prompt       <= "00" when replay_en = '1' else prompt;
     v_promo_active <= promo_active and not replay_en;
-    v_show_cursor  <= not replay_en;
+    v_show_cursor  <= (not replay_en) and (not menu_open) and ((not mouse_ready) or mouse_inb);
 
     u_cap : entity work.captured_calc
         port map (clk => clk, board => v_board,

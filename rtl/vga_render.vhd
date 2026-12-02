@@ -270,15 +270,19 @@ architecture rtl of vga_render is
     constant M_TITLE     : slv192 := s24("    MENU PENGATURAN     ");
     constant M_SEP       : slv192 := s24("------------------------");
     constant M_HELP1     : slv192 := s24("KLIK BARIS -> KLIK </>  ");
+    constant M_HELP1_BTN : slv192 := s24("U/D:BARIS  L/R/C:UBAH   ");
     constant M_HELP2     : slv192 := s24("SW0 OFF: TUTUP MENU     ");
 
     constant PRM_TITLE   : slv192 := s24("   PILIH BIDAK PROMOSI  ");
     constant PRM_LABELS  : slv192 := s24("  RATU  BENT GAJ   KUDA ");
     constant PRM_HELP    : slv192 := s24("KLIK BIDAK / BATAL:KANAN");
+    constant PRM_HELP_BTN: slv192 := s24(" L/R:PILIH C:OK D:BATAL ");
 
     constant CFM_REMIS   : slv192 := s24("    TAWARAN REMIS?      ");
     constant CFM_RESIGN  : slv192 := s24("    YAKIN MENYERAH?     ");
     constant CFM_BTNS    : slv192 := s24("    [ YA ]   [ TIDAK ]  ");
+    constant CFM_H_MOUSE : slv192 := s24("  KLIK [YA] / [TIDAK]   ");
+    constant CFM_H_BTN   : slv192 := s24("  BTNC: YA  BTND: TIDAK ");
 
     constant GO_R_MAT    : slv192 := s24("       SKAKMAT!         ");
     constant GO_R_TO     : slv192 := s24("     WAKTU HABIS!       ");
@@ -291,6 +295,8 @@ architecture rtl of vga_render is
     constant GO_W_PAT    : slv192 := s24("       PAT - SERI       ");
     constant GO_W_REM    : slv192 := s24("     REMIS SEPAKAT      ");
     constant GO_BTNS     : slv192 := s24(" [MAIN LAGI] [CEK PAPAN]");
+    constant GO_H_MOUSE  : slv192 := s24("KLIK TOMBOL / KANAN:CEK ");
+    constant GO_H_BTN    : slv192 := s24(" BTNC:MAIN   BTND:PAPAN ");
 
     constant P_PUTIH_PFX : std_logic_vector(63 downto 0) :=
         b8('P') & b8('U') & b8('T') & b8('I') & b8('H') & b8(' ') & b8(' ') & b8(' ');
@@ -373,7 +379,7 @@ architecture rtl of vga_render is
     signal card_bdr5, btn_hl5, swa5, swb5, ov5, cap5, prm_box5, prm_sel5, prm_bdr5 : std_logic := '0';
     signal px5, opx5, mpix5 : std_logic_vector(1 downto 0) := "00";
     signal piece5 : std_logic_vector(3 downto 0) := (others => '0');
-    signal dark5, cur5, sel5, hint5, last5, chk5, edge4_5, ring5, dot5, ton5 : std_logic := '0';
+    signal dark5, cur5, sel5, hint5, last5, chk5, edge4_5, ring5, dot5, ton5, in_pnl5 : std_logic := '0';
     signal line5 : unsigned(5 downto 0) := (others => '0');
 
     -- Pipeline P6
@@ -457,9 +463,9 @@ begin
     black_won <= '1' when (r_status = "10" and r_turn = '0') or r_timeout = "01" or r_result = "01" else '0';
     is_draw   <= '1' when (r_status = "11" or r_result = "11") and white_won = '0' and black_won = '0' else '0';
 
-    modal_mode <= "001" when r_menu_open = '1' else
-                  "010" when r_promo_active = '1' and r_replay = '0' else
+    modal_mode <= "010" when r_promo_active = '1' and r_replay = '0' else
                   "011" when r_prompt /= "00" and r_replay = '0' else
+                  "001" when r_menu_open = '1' else
                   "100" when over_ui = '1' and r_popup_hide = '0' else
                   "000";
 
@@ -516,34 +522,46 @@ begin
             when 13 => pstr_c <= p_bt;
             when 17 => pstr_c <= p_cw;
             when 21 => pstr_c <= p_cb;
-            when 28 => if r_mouse_en = '1' then pstr_c <= P_MOUSE_OK; else pstr_c <= P_MOUSE_OFF; end if;
-            when 30 =>
+            when 27 => if r_mouse_en = '1' then pstr_c <= P_MOUSE_OK; else pstr_c <= P_MOUSE_OFF; end if;
+            when 29 =>
                 if r_replay = '1' then pstr_c <= s14("KONTROL REPLAY");
-                elsif r_mouse_en = '1' then pstr_c <= s14("KONTROL BOARD ");
+                elsif r_mouse_en = '1' then pstr_c <= s14("KONTROL MOUSE ");
                 else pstr_c <= s14("TANPA MOUSE   ");
                 end if;
-            when 31 => pstr_c <= s14("SW0 : MENU    ");
-            when 32 =>
-                if r_replay = '1' then pstr_c <= s14("L/R : GESER   ");
+            when 30 => pstr_c <= s14("SW0 : MENU    ");
+            when 31 =>
+                if r_replay = '1' then
+                    if r_mouse_en = '1' then pstr_c <= s14("SCRL  : GESER ");
+                    else pstr_c <= s14("L/R : GESER   ");
+                    end if;
                 elsif r_mouse_en = '1' then pstr_c <= s14("BTNL: UNDO    ");
                 else pstr_c <= s14("BTN : KURSOR  ");
                 end if;
-            when 33 =>
-                if r_replay = '1' then pstr_c <= s14("BTNC: OTO/MAN ");
+            when 32 =>
+                if r_replay = '1' then
+                    if r_mouse_en = '1' then pstr_c <= s14("KLIK L: OTO   ");
+                    else pstr_c <= s14("BTNC: OTO/MAN ");
+                    end if;
                 elsif r_mouse_en = '1' then pstr_c <= s14("BTNR: REMIS   ");
                 else pstr_c <= s14("SW12: UNDO    ");
                 end if;
-            when 34 =>
-                if r_replay = '1' then pstr_c <= s14("BTNU: AKHIR   ");
+            when 33 =>
+                if r_replay = '1' then
+                    if r_mouse_en = '1' then pstr_c <= s14("KLIK R: AWAL  ");
+                    else pstr_c <= s14("BTNU: AKHIR   ");
+                    end if;
                 elsif r_mouse_en = '1' then pstr_c <= s14("BTND: MENYERAH");
                 else pstr_c <= s14("SW13: REMIS   ");
                 end if;
-            when 35 =>
-                if r_replay = '1' then pstr_c <= s14("BTND: AWAL    ");
+            when 34 =>
+                if r_replay = '1' then
+                    if r_mouse_en = '1' then pstr_c <= s14("KLIK M: AKHIR ");
+                    else pstr_c <= s14("BTND: AWAL    ");
+                    end if;
                 elsif r_mouse_en = '1' then pstr_c <= s14("BTNU: JEDA JAM");
                 else pstr_c <= s14("SW14: MENYERAH");
                 end if;
-            when 36 =>
+            when 35 =>
                 if r_replay = '1' then pstr_c <= P_BLANK;
                 else pstr_c <= s14("SW15: RESET   ");
                 end if;
@@ -563,13 +581,13 @@ begin
         mstr_c <= M_BLANK;
 
         case modal_mode is
-        when "001" => -- Menu Pengaturan (panah < > hanya pada baris aktif)
+        when "001" => -- Menu Pengaturan 9 opsi (panah < > hanya pada baris aktif)
             if row_i = 11 then
                 mstr_c <= M_TITLE;
             elsif row_i = 12 or row_i = 22 then
                 mstr_c <= M_SEP;
             elsif row_i = 23 then
-                mstr_c <= M_HELP1;
+                if r_mouse_en = '1' then mstr_c <= M_HELP1; else mstr_c <= M_HELP1_BTN; end if;
             elsif row_i = 24 then
                 mstr_c <= M_HELP2;
             elsif row_i >= 13 and row_i <= 21 then
@@ -629,7 +647,8 @@ begin
         when "010" => -- Popup Promosi
             if row_i = 14 then mstr_c <= PRM_TITLE;
             elsif row_i = 21 then mstr_c <= PRM_LABELS;
-            elsif row_i = 23 then mstr_c <= PRM_HELP;
+            elsif row_i = 23 then
+                if r_mouse_en = '1' then mstr_c <= PRM_HELP; else mstr_c <= PRM_HELP_BTN; end if;
             end if;
 
         when "011" => -- Popup Konfirmasi
@@ -637,6 +656,8 @@ begin
                 if r_prompt = "01" then mstr_c <= CFM_REMIS; else mstr_c <= CFM_RESIGN; end if;
             elsif row_i = 17 then
                 mstr_c <= CFM_BTNS;
+            elsif row_i = 20 then
+                if r_mouse_en = '1' then mstr_c <= CFM_H_MOUSE; else mstr_c <= CFM_H_BTN; end if;
             end if;
 
         when "100" => -- Popup Game Over
@@ -656,6 +677,8 @@ begin
                 end if;
             elsif row_i = 20 then
                 mstr_c <= GO_BTNS;
+            elsif row_i = 23 then
+                if r_mouse_en = '1' then mstr_c <= GO_H_MOUSE; else mstr_c <= GO_H_BTN; end if;
             end if;
 
         when others =>
@@ -716,10 +739,10 @@ begin
                    (x < 554 or x >= 790 or y < 10 or y >= 154) then cbdr := '1'; end if;
                 if (x >= 552 and x < 792 and y >= 164 and y < 252) and
                    (x < 554 or x >= 790 or y < 166 or y >= 250) then cbdr := '1'; end if;
-                if (x >= 552 and x < 792 and y >= 260 and y < 428) and
-                   (x < 554 or x >= 790 or y < 262 or y >= 426) then cbdr := '1'; end if;
-                if (x >= 552 and x < 792 and y >= 436 and y < 596) and
-                   (x < 554 or x >= 790 or y < 438 or y >= 594) then cbdr := '1'; end if;
+                if (x >= 552 and x < 792 and y >= 260 and y < 410) and
+                   (x < 554 or x >= 790 or y < 262 or y >= 408) then cbdr := '1'; end if;
+                if (x >= 552 and x < 792 and y >= 418 and y < 594) and
+                   (x < 554 or x >= 790 or y < 420 or y >= 592) then cbdr := '1'; end if;
                 card_bdr1 <= cbdr;
 
                 -- Contoh kotak warna giliran di kartu 1
@@ -1028,6 +1051,7 @@ begin
                 card_bdr5 <= card_bdr4;  btn_hl5 <= btn_hl4;  swa5 <= swa4;  swb5 <= swb4;
                 prm_box5 <= prm_box4;  prm_sel5 <= prm_sel4;  prm_bdr5 <= prm_bdr4;
                 piece5 <= piece4;  line5 <= line4;  cap5 <= cap4;
+                if x4 >= 552 then in_pnl5 <= '1'; else in_pnl5 <= '0'; end if;
                 dark5 <= dark4;  cur5 <= cur4;  sel5 <= sel4;  hint5 <= hint4;  last5 <= last4;
                 chk5 <= chk4;  edge4_5 <= edge4_4;  ring5 <= ring4;  dot5 <= dot4;  ton5 <= ton4;
                 ov5 <= ov4;
@@ -1095,6 +1119,7 @@ begin
                             if ton5 = '1' then
                                 if line5 = 11 then c := x"4CF";
                                 elsif line5 = 12 or line5 = 22 then c := x"678";
+                                elsif line5 = 23 and r_mouse_en = '0' then c := x"FE6";
                                 elsif line5 >= 23 then c := x"9AB";
                                 else c := x"EEE";
                                 end if;
@@ -1115,7 +1140,8 @@ begin
                             c := x"112";
                             if ton5 = '1' then
                                 if line5 = 14 then c := x"FE6";
-                                elsif line5 = 23 then c := x"9AB";
+                                elsif line5 = 23 then
+                                    if r_mouse_en = '0' then c := x"FE6"; else c := x"9AB"; end if;
                                 else c := x"FFF";
                                 end if;
                             end if;
@@ -1128,7 +1154,13 @@ begin
                             if ton5 = '1' then c := x"FF4"; end if;
                         else
                             c := x"112";
-                            if ton5 = '1' then c := x"FFF"; end if;
+                            if ton5 = '1' then
+                                if line5 = 20 then
+                                    if r_mouse_en = '0' then c := x"FE6"; else c := x"9AB"; end if;
+                                else
+                                    c := x"FFF";
+                                end if;
+                            end if;
                         end if;
                     when others => -- Modal Game Over
                         if is_draw = '1' then bdr_col := x"FD4";
@@ -1145,6 +1177,8 @@ begin
                             c := x"112";
                             if ton5 = '1' then
                                 if line5 = 14 then c := x"CCC";
+                                elsif line5 = 23 then
+                                    if r_mouse_en = '0' then c := x"FE6"; else c := x"9AB"; end if;
                                 else c := bdr_col;
                                 end if;
                             end if;
@@ -1182,32 +1216,37 @@ begin
                             if piece5(3) = '1' then c := x"334"; else c := x"FFF"; end if;
                         end if;
                     elsif ton5 = '1' then
-                        case to_integer(line5) is
-                            when 1  => c := x"9BC";
-                            when 2  => c := x"FFF";
-                            when 4  => c := x"8CF";
-                            when 6  =>
-                                if r_status = "01" then c := x"F82";
-                                elsif g_over = '1' then c := x"FE6";
-                                else c := x"6F6";
-                                end if;
-                            when 7  => c := x"FE6";
-                            when 11 =>
-                                if r_timeout = "01" then c := x"F33";
-                                elsif w_act = '1' then c := x"FE6";
-                                else c := x"CCC";
-                                end if;
-                            when 13 =>
-                                if r_timeout = "10" then c := x"F33";
-                                elsif b_act = '1' then c := x"FE6";
-                                else c := x"CCC";
-                                end if;
-                            when 17 | 21 => c := x"9DF";
-                            when 28 => if r_mouse_en = '1' then c := x"4E6"; else c := x"FA2"; end if;
-                            when 30 => c := x"FE6";
-                            when 31 | 32 | 33 | 34 | 35 | 36 => c := x"CCD";
-                            when others => c := x"CCD";
-                        end case;
+                        if in_pnl5 = '1' then
+                            case to_integer(line5) is
+                                when 1  => c := x"9BC";
+                                when 2  => c := x"FFF";
+                                when 4  => c := x"8CF";
+                                when 6  =>
+                                    if r_status = "01" then c := x"F82";
+                                    elsif g_over = '1' then c := x"FE6";
+                                    else c := x"6F6";
+                                    end if;
+                                when 7  => c := x"FE6";
+                                when 11 =>
+                                    if r_timeout = "01" then c := x"F33";
+                                    elsif w_act = '1' then c := x"FE6";
+                                    else c := x"CCC";
+                                    end if;
+                                when 13 =>
+                                    if r_timeout = "10" then c := x"F33";
+                                    elsif b_act = '1' then c := x"FE6";
+                                    else c := x"CCC";
+                                    end if;
+                                when 17 | 21 => c := x"9DF";
+                                when 27 => if r_mouse_en = '1' then c := x"4E6"; else c := x"FA2"; end if;
+                                when 29 => c := x"FE6";
+                                when others => c := x"CCD";
+                            end case;
+                        elsif line5 = 1 then
+                            c := x"9BC";
+                        else
+                            c := x"CCD";
+                        end if;
                     end if;
                     if swa5 = '1' then
                         if swb5 = '1' then c := x"FFF";

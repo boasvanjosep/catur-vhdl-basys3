@@ -1,7 +1,9 @@
 -- tb_mouse_sys.vhd : uji integrasi penuh top_core 800x600:
---   1. Mouse PS/2 IntelliMouse (menu klik baris + < / >, makan bidak + captured tray,
---      shortcut BTNL Undo & BTND Menyerah, modal Konfirmasi, modal Game Over + [CEK PAPAN] + [MAIN LAGI]).
---   2. Fault tolerance saat mouse tidak tersambung (mouse_ready = '0', kontrol penuh via tombol & SW12..15).
+--   1. Mouse PS/2 IntelliMouse (menu 9 item klik baris + </>, makan bidak + captured tray,
+--      nol-redundansi: SW12/13/14 mati saat mouse ON, BTNL Undo & BTND Menyerah aktif saat main,
+--      popup/menu murni mouse, Game Over + [CEK PAPAN] + klik kanan + [MAIN LAGI]).
+--   2. Fault tolerance tanpa mouse (mouse_ready = '0': tombol jadi navigator & verifikator,
+--      SW12 Undo & SW14 Menyerah aktif + BTNC terima konfirmasi).
 library IEEE;
 use IEEE.STD_LOGIC_1164.ALL;
 use IEEE.NUMERIC_STD.ALL;
@@ -24,8 +26,8 @@ architecture sim of tb_mouse_sys is
     signal dbg : dbg_t;
 
     -- Instance kedua tanpa mouse untuk uji fault tolerance
-    signal sw_menu_fb, sw_undo_fb : std_logic := '0';
-    signal bU_fb, bC_fb : std_logic := '0';
+    signal sw_menu_fb, sw_undo_fb, sw_resign_fb : std_logic := '0';
+    signal bU_fb, bD_fb, bC_fb : std_logic := '0';
     signal ps2_clk_fb, ps2_data_fb : std_logic := 'H';
     signal dbg_fb : dbg_t;
 
@@ -54,8 +56,8 @@ begin
         generic map (DEBOUNCE => 4, TICK_CLKS => 2000, PS2_INIT_WAIT => 200, PS2_INHIBIT => 20, SIM_BYPASS => true)
         port map (
             clk => clk, sw_menu => sw_menu_fb, sw_undo => sw_undo_fb, sw_remis => '0',
-            sw_resign => '0', sw_rst => '0',
-            btnU => bU_fb, btnD => '0', btnL => '0', btnR => '0', btnC => bC_fb,
+            sw_resign => sw_resign_fb, sw_rst => '0',
+            btnU => bU_fb, btnD => bD_fb, btnL => '0', btnR => '0', btnC => bC_fb,
             PS2Clk => ps2_clk_fb, PS2Data => ps2_data_fb,
             led => open, seg => open, dp => open, an => open,
             vgaRed => open, vgaGreen => open, vgaBlue => open, Hsync => open, Vsync => open,
@@ -226,32 +228,49 @@ begin
         -- e4xd5
         move_to_px(320, 336); click_left; wait_engine_idle;
         move_to_px(256, 272); click_left; wait_engine_idle;
-        for k in 0 to 4 loop wait until rising_edge(clk); end loop;
+        for k in 0 to 139 loop wait until rising_edge(clk); end loop;
         check(dbg.cap_by_w(2 downto 0) = "001" and dbg.w_adv = 1, "Pion hitam dimakan harus tercatat di cap_by_w dan w_adv=+1");
         check_vga_clean("bidak dimakan");
 
-        -- 4. Tekan BTNL (shortcut Undo langsung di board saat mouse tersambung)
+        -- 4. Nol-redundansi saat mouse ON: SW12 mati, pintasan BTNL Undo aktif langsung saat bermain
+        sw_undo <= '1';
+        wait_engine_idle;
+        check(dbg.cap_by_w(2 downto 0) = "001" and dbg.w_adv = 1,
+              "SW12 wajib nonaktif saat mouse tersambung");
+        sw_undo <= '0';
+
         press_btn(bL);
         wait_engine_idle;
-        for k in 0 to 4 loop wait until rising_edge(clk); end loop;
+        for k in 0 to 139 loop wait until rising_edge(clk); end loop;
         check(dbg.cap_by_w = (44 downto 0 => '0') and dbg.w_adv = 0, "BTNL shortcut harus membatalkan makan pion");
         check(get_sq(dbg.board, "011100") = "0001" and get_sq(dbg.board, "100011") = "1001", "Pion harus kembali ke e4 dan d5");
 
-        -- 5. Tekan BTND (shortcut Menyerah) -> klik [ YA ] (200, 280) -> cek modal Game Over
+        -- 5. SW14 mati saat mouse ON; BTND Menyerah -> popup Konfirmasi (BTNC nonaktif di popup, klik [ YA ] pakai mouse)
+        sw_resign <= '1';
+        for k in 0 to 5 loop wait until rising_edge(clk); end loop;
+        check(dbg.prompt = "00", "SW14 wajib nonaktif saat mouse tersambung");
+        sw_resign <= '0';
+
         press_btn(bD);
+        for k in 0 to 5 loop wait until rising_edge(clk); end loop;
         check(dbg.prompt = "10", "BTND shortcut harus memunculkan popup konfirmasi menyerah");
+        press_btn(bC);
+        check(dbg.prompt = "10" and dbg.result = "00", "BTNC wajib nonaktif di popup saat mouse tersambung");
         move_to_px(200, 280);
-        click_left;
+        click_left; -- klik [ YA ] di popup konfirmasi via mouse
         for k in 0 to 5 loop wait until rising_edge(clk); end loop;
         check(dbg.result = "01" and dbg.over_top = '1' and dbg.popup_hide = '0', "Popup Game Over harus tampil setelah menyerah");
         check_vga_clean("popup game over");
 
-        -- 6. Klik [CEK PAPAN] (380, 328) -> popup sembunyi -> BTND tampilkan lagi -> klik [MAIN LAGI] (200, 328)
+        -- 6. Klik [CEK PAPAN] (380, 328) -> popup sembunyi -> klik kanan tampilkan lagi -> klik [MAIN LAGI] (200, 328)
         move_to_px(380, 328);
         click_left;
         check(dbg.popup_hide = '1', "Klik [CEK PAPAN] harus menyembunyikan popup");
         press_btn(bD);
-        check(dbg.popup_hide = '0', "BTND harus menampilkan popup kembali");
+        check(dbg.popup_hide = '1', "BTND harus nonaktif di popup Game Over saat mouse tersambung");
+        send_pkt4('0', '1', 0, 0, 0);
+        send_pkt4('0', '0', 0, 0, 0);
+        check(dbg.popup_hide = '0', "Klik kanan harus menampilkan popup Game Over kembali");
         move_to_px(200, 328);
         click_left;
         wait_engine_idle;
@@ -271,6 +290,12 @@ begin
         sw_undo_fb <= '1';
         wait_fb_idle;
         check(get_sq(dbg_fb.board, "001100") = "0001" and dbg_fb.turn = '0', "SW12 Undo harus bekerja di mode tanpa mouse");
+        sw_resign_fb <= '1';
+        for k in 0 to 5 loop wait until rising_edge(clk); end loop;
+        check(dbg_fb.prompt = "10", "SW14 Menyerah harus memunculkan konfirmasi di mode tanpa mouse");
+        press_btn(bC_fb); -- verifikator BTNC = [ YA ]
+        for k in 0 to 5 loop wait until rising_edge(clk); end loop;
+        check(dbg_fb.result = "01" and dbg_fb.over_top = '1', "BTNC verifikator harus menerima konfirmasi menyerah saat tanpa mouse");
 
         report "PASS tb_mouse_sys";
         fin <= true;

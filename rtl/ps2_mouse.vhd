@@ -50,6 +50,7 @@ architecture rtl of ps2_mouse is
     constant TX_WD_CLKS      : integer := max_i(400, INHIBIT_CLKS * 200);
     constant BAT_WAIT_CLKS   : integer := max_i(400, INIT_WAIT_CLKS * 40);
     constant ACK_WAIT_CLKS   : integer := max_i(400, INHIBIT_CLKS * 200);
+    constant PROBE_IDLE_CLKS : integer := max_i(4000, INIT_WAIT_CLKS * 100);
 
     -- Kontrol open-drain
     signal clk_oe, data_oe : std_logic := '0';
@@ -80,7 +81,7 @@ architecture rtl of ps2_mouse is
     signal rx_done    : std_logic := '0';
     signal rx_byte    : std_logic_vector(7 downto 0) := (others => '0');
 
-    -- FSM inisialisasi IntelliMouse & penerimaan paket stream
+    -- FSM inisialisasi IntelliMouse & penerimaan paket stream + keep-alive hot-plug
     type init_st_t is (
         ST_WAIT_INIT,
         ST_TX_CMD,
@@ -89,11 +90,16 @@ architecture rtl of ps2_mouse is
         ST_WAIT_BAT_AA,
         ST_WAIT_BAT_00,
         ST_WAIT_DEVID,
-        ST_STREAM
+        ST_STREAM,
+        ST_PROBE_TX,
+        ST_PROBE_WAIT_TX,
+        ST_PROBE_WAIT_ACK
     );
     signal ist        : init_st_t := ST_WAIT_INIT;
     signal step_idx   : integer range 0 to 9 := 0;
     signal wait_timer : integer range 0 to BAT_WAIT_CLKS := 0;
+    signal idle_cnt   : integer range 0 to PROBE_IDLE_CLKS := 0;
+    signal probe_retry: std_logic := '0';
 
     signal pkt_idx   : integer range 0 to 3 := 0;
     signal pkt_b0    : std_logic_vector(7 downto 0) := (others => '0');
@@ -412,6 +418,8 @@ begin
                 ist         <= ST_WAIT_INIT;
                 step_idx    <= 0;
                 wait_timer  <= 0;
+                idle_cnt    <= 0;
+                probe_retry <= '0';
                 pkt_idx     <= 0;
                 pkt_wd      <= 0;
                 mouse_x_r   <= to_unsigned(288, 11);
@@ -426,6 +434,12 @@ begin
                 when ST_WAIT_INIT =>
                     ready_r     <= '0';
                     has_wheel_r <= '0';
+                    btn_l_r     <= '0';
+                    btn_r_r     <= '0';
+                    btn_m_r     <= '0';
+                    pkt_idx     <= 0;
+                    idle_cnt    <= 0;
+                    probe_retry <= '0';
                     step_idx    <= 0;
                     if wait_timer >= INIT_WAIT_CLKS - 1 then
                         wait_timer <= 0;
@@ -457,10 +471,12 @@ begin
                             elsif step_idx = 7 then
                                 ist <= ST_WAIT_DEVID;
                             elsif step_idx = 8 then
-                                ready_r <= '1';
-                                pkt_idx <= 0;
-                                pkt_wd  <= 0;
-                                ist     <= ST_STREAM;
+                                ready_r     <= '1';
+                                pkt_idx     <= 0;
+                                pkt_wd      <= 0;
+                                idle_cnt    <= 0;
+                                probe_retry <= '0';
+                                ist         <= ST_STREAM;
                             else
                                 step_idx <= step_idx + 1;
                                 ist      <= ST_TX_CMD;
@@ -483,6 +499,11 @@ begin
                         if rx_byte = x"AA" then
                             wait_timer <= 0;
                             ist        <= ST_WAIT_BAT_00;
+                        elsif rx_byte = x"FC" then
+                            wait_timer <= 0;
+                            ist        <= ST_WAIT_INIT;
+                        else
+                            wait_timer <= wait_timer + 1;
                         end if;
                     elsif wait_timer >= BAT_WAIT_CLKS then
                         wait_timer <= 0;
@@ -526,6 +547,7 @@ begin
 
                 when ST_STREAM =>
                     if pkt_idx /= 0 then
+                        idle_cnt <= 0;
                         if pkt_wd >= RX_WD_CLKS then
                             pkt_idx <= 0;
                             pkt_wd  <= 0;
@@ -535,7 +557,8 @@ begin
                     end if;
 
                     if rx_done = '1' then
-                        pkt_wd <= 0;
+                        pkt_wd   <= 0;
+                        idle_cnt <= 0;
                         case pkt_idx is
                             when 0 =>
                                 if rx_byte(3) = '1' then
@@ -557,6 +580,84 @@ begin
                                 commit_packet(pkt_b0, pkt_b1, pkt_b2, rx_byte, '1');
                                 pkt_idx <= 0;
                         end case;
+                    elsif rx_active = '1' then
+                        idle_cnt <= 0;
+                    elsif pkt_idx = 0 and clk_f = '1' and data_f = '1' then
+                        if idle_cnt >= PROBE_IDLE_CLKS - 1 then
+                            idle_cnt    <= 0;
+                            probe_retry <= '0';
+                            wait_timer  <= 0;
+                            ist         <= ST_PROBE_TX;
+                        else
+                            idle_cnt <= idle_cnt + 1;
+                        end if;
+                    end if;
+
+                when ST_PROBE_TX =>
+                    tx_byte  <= x"F4";
+                    tx_start <= '1';
+                    ist      <= ST_PROBE_WAIT_TX;
+
+                when ST_PROBE_WAIT_TX =>
+                    if tx_done = '1' then
+                        wait_timer <= 0;
+                        ist        <= ST_PROBE_WAIT_ACK;
+                    elsif tx_err = '1' then
+                        wait_timer  <= 0;
+                        ready_r     <= '0';
+                        has_wheel_r <= '0';
+                        btn_l_r     <= '0';
+                        btn_r_r     <= '0';
+                        btn_m_r     <= '0';
+                        probe_retry <= '0';
+                        ist         <= ST_WAIT_INIT;
+                    end if;
+
+                when ST_PROBE_WAIT_ACK =>
+                    if rx_done = '1' then
+                        if rx_byte = x"FA" then
+                            wait_timer  <= 0;
+                            idle_cnt    <= 0;
+                            probe_retry <= '0';
+                            pkt_idx     <= 0;
+                            pkt_wd      <= 0;
+                            ist         <= ST_STREAM;
+                        elsif rx_byte = x"AA" then
+                            -- Mouse mengirim BAT mandiri (re-plug cepat): jalankan ulang inisialisasi
+                            wait_timer  <= 0;
+                            ready_r     <= '0';
+                            has_wheel_r <= '0';
+                            btn_l_r     <= '0';
+                            btn_r_r     <= '0';
+                            btn_m_r     <= '0';
+                            pkt_idx     <= 0;
+                            ist         <= ST_WAIT_BAT_00;
+                        elsif probe_retry = '0' then
+                            probe_retry <= '1';
+                            wait_timer  <= 0;
+                            pkt_idx     <= 0;
+                            ist         <= ST_PROBE_TX;
+                        else
+                            wait_timer  <= 0;
+                            ready_r     <= '0';
+                            has_wheel_r <= '0';
+                            btn_l_r     <= '0';
+                            btn_r_r     <= '0';
+                            btn_m_r     <= '0';
+                            probe_retry <= '0';
+                            ist         <= ST_WAIT_INIT;
+                        end if;
+                    elsif wait_timer >= ACK_WAIT_CLKS then
+                        wait_timer  <= 0;
+                        ready_r     <= '0';
+                        has_wheel_r <= '0';
+                        btn_l_r     <= '0';
+                        btn_r_r     <= '0';
+                        btn_m_r     <= '0';
+                        probe_retry <= '0';
+                        ist         <= ST_WAIT_INIT;
+                    else
+                        wait_timer <= wait_timer + 1;
                     end if;
                 end case;
             end if;

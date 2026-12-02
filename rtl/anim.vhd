@@ -1,5 +1,6 @@
 -- anim.vhd : animasi bidak meluncur untuk papan 800x600 (petak 64x64 px dengan offset BOARD_X0/Y0).
 --   Mensinkronkan vs (aktif tinggi dari domain pix_clk) dan memicu langkah animasi 16 frame.
+--   Perkalian interpolasi dipipakan 3 tingkat (input, MREG, PREG) agar DSP48E1 bebas peringatan DRC.
 library IEEE;
 use IEEE.STD_LOGIC_1164.ALL;
 use IEEE.NUMERIC_STD.ALL;
@@ -26,12 +27,16 @@ end anim;
 architecture rtl of anim is
     signal p          : unsigned(4 downto 0) := (others => '0');
     signal fx, fy, tx, ty : unsigned(10 downto 0) := (others => '0');
+    signal fx_d1, fy_d1, fx_d2, fy_d2, fx_d3, fy_d3 : unsigned(10 downto 0) := (others => '0');
     signal vs_s0, vs_s1, vs_s2 : std_logic := '0';
     signal on_r       : std_logic := '0';
     signal frame_tick : std_logic;
-    signal dx, dy     : signed(11 downto 0);
-    signal mx, my     : signed(16 downto 0);
-    signal sx, sy     : signed(11 downto 0);
+
+    signal dx_r, dy_r : signed(11 downto 0) := (others => '0');
+    signal p_r        : signed(5 downto 0)  := (others => '0');
+    signal mx_m, my_m : signed(17 downto 0) := (others => '0');
+    signal mx_p, my_p : signed(17 downto 0) := (others => '0');
+
     signal x_r, y_r, xe_r, ye_r : unsigned(10 downto 0) := (others => '0');
     signal piece_r    : std_logic_vector(3 downto 0) := (others => '0');
     signal dst_r      : std_logic_vector(5 downto 0) := (others => '0');
@@ -51,23 +56,35 @@ begin
 
     frame_tick <= vs_s1 and (not vs_s2);
 
-    dx <= signed('0' & tx) - signed('0' & fx);
-    dy <= signed('0' & ty) - signed('0' & fy);
-    mx <= resize(dx * signed("0" & std_logic_vector(p)), 17);
-    my <= resize(dy * signed("0" & std_logic_vector(p)), 17);
-    sx <= signed('0' & fx) + resize(shift_right(mx, 4), 12);
-    sy <= signed('0' & fy) + resize(shift_right(my, 4), 12);
-
     process (clk)
+        variable sx_v, sy_v : signed(11 downto 0);
     begin
         if rising_edge(clk) then
             vs_s0 <= vs;
             vs_s1 <= vs_s0;
             vs_s2 <= vs_s1;
-            x_r   <= unsigned(sx(10 downto 0));
-            y_r   <= unsigned(sy(10 downto 0));
-            xe_r  <= unsigned(sx(10 downto 0)) + SQ_SZ;
-            ye_r  <= unsigned(sy(10 downto 0)) + SQ_SZ;
+
+            -- Pipeline DSP48E1: tahap 1 (AREG/BREG), tahap 2 (MREG), tahap 3 (PREG)
+            dx_r  <= signed('0' & tx) - signed('0' & fx);
+            dy_r  <= signed('0' & ty) - signed('0' & fy);
+            p_r   <= signed('0' & std_logic_vector(p));
+            fx_d1 <= fx;     fy_d1 <= fy;
+
+            mx_m  <= dx_r * p_r;
+            my_m  <= dy_r * p_r;
+            fx_d2 <= fx_d1;  fy_d2 <= fy_d1;
+
+            mx_p  <= mx_m;
+            my_p  <= my_m;
+            fx_d3 <= fx_d2;  fy_d3 <= fy_d2;
+
+            sx_v := signed('0' & fx_d3) + resize(shift_right(mx_p, 4), 12);
+            sy_v := signed('0' & fy_d3) + resize(shift_right(my_p, 4), 12);
+            x_r   <= unsigned(sx_v(10 downto 0));
+            y_r   <= unsigned(sy_v(10 downto 0));
+            xe_r  <= unsigned(sx_v(10 downto 0)) + SQ_SZ;
+            ye_r  <= unsigned(sy_v(10 downto 0)) + SQ_SZ;
+
             if rst = '1' or en = '0' then
                 on_r <= '0';  p <= (others => '0');
             elsif ev = '1' then

@@ -190,6 +190,24 @@ begin
         send_pkt3('1', '0', '0', -32, 32);
         check(mouse_x = 256 and mouse_y = 272 and got_cl and not got_su and not got_sd, "Paket 3-byte gagal");
 
+        -- Fase 3a: Keep-alive idle probe (0xF4 -> 0xFA menjaga ready = '1')
+        ps2_dev_recv(cmd);
+        check(cmd = x"F4", "Keep-alive probe harus mengirim 0xF4");
+        ps2_dev_send(x"FA");
+        wait for 500 ns;
+        check(ready = '1', "ready harus tetap 1 setelah keep-alive ACK");
+
+        -- Fase 3b: Simulasi hot-unplug (device diam -> probe timeout -> ready = '0')
+        wait until ready = '0' for 300 us;
+        check(ready = '0' and has_wheel = '0', "ready harus turun ke 0 saat mouse dicabut");
+
+        -- Fase 3c: Simulasi hot-replug IntelliMouse (ID = 0x03) -> kembali ready = '1' & wheel = '1'
+        run_init(x"03");
+        wait for 300 ns;
+        check(ready = '1' and has_wheel = '1', "Re-init hot-replug IntelliMouse gagal");
+        send_pkt4('0', '0', '0', 16, -16, -1);
+        check(got_moved and got_su, "Paket 4-byte setelah hot-replug gagal");
+
         report "PASS tb_ps2_mouse";
         fin <= true;
         wait;
